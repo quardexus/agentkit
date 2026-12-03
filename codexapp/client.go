@@ -8,7 +8,6 @@ package codexapp
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,6 +59,45 @@ type response struct {
 	err    error
 }
 
+const maxStderrBytes = 4096
+
+type boundedStderr struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *boundedStderr) Write(p []byte) (int, error) {
+	n := len(p)
+	if n == 0 {
+		return 0, nil
+	}
+	b.mu.Lock()
+	if n >= maxStderrBytes {
+		b.buf = append(b.buf[:0], p[n-maxStderrBytes:]...)
+	} else {
+		if total := len(b.buf) + n; total > maxStderrBytes {
+			drop := total - maxStderrBytes
+			copy(b.buf, b.buf[drop:])
+			b.buf = b.buf[:len(b.buf)-drop]
+		}
+		b.buf = append(b.buf, p...)
+	}
+	b.mu.Unlock()
+	return n, nil
+}
+
+func (b *boundedStderr) Tail(limit int) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if limit <= 0 || len(b.buf) == 0 {
+		return ""
+	}
+	if len(b.buf) <= limit {
+		return string(b.buf)
+	}
+	return string(b.buf[len(b.buf)-limit:])
+}
+
 // Client owns one app-server subprocess and multiplexes requests and events.
 type Client struct {
 	cmd   *exec.Cmd
@@ -72,13 +110,17 @@ type Client struct {
 	pending     map[int64]chan response
 	nextID      atomic.Int64
 
-	events    chan Notification
-	done      chan struct{}
-	closeOnce sync.Once
-	errMu     sync.RWMutex
-	lastErr   error
-	stderr    bytes.Buffer
-	userInput *userInputState
+	rawEvents  chan Notification
+	events     chan Notification
+	pumpDone   chan struct{}
+	forceClose chan struct{}
+	forceOnce  sync.Once
+	done       chan struct{}
+	closeOnce  sync.Once
+	errMu      sync.RWMutex
+	lastErr    error
+	stderr     boundedStderr
+	userInput  *userInputState
 }
 
 // Start launches `codex app-server` and completes the required handshake.
@@ -140,7 +182,9 @@ func StartWithOptions(ctx context.Context, executable string, info ClientInfo, o
 	}
 	client := &Client{
 		cmd: command, stdin: stdin, pending: make(map[int64]chan response),
-		events: make(chan Notification, 256), done: make(chan struct{}), closing: make(chan struct{}),
+		rawEvents: make(chan Notification), events: make(chan Notification, 256),
+		pumpDone: make(chan struct{}), forceClose: make(chan struct{}),
+		done: make(chan struct{}), closing: make(chan struct{}),
 	}
 	if options.OnUserInput != nil {
 		client.userInput = newUserInputState(options.OnUserInput)
@@ -150,6 +194,7 @@ func StartWithOptions(ctx context.Context, executable string, info ClientInfo, o
 		_ = stdin.Close()
 		return nil, fmt.Errorf("start codex app-server: %w", err)
 	}
+	go client.pumpEvents()
 	go client.readLoop(stdout)
 
 	handshakeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -263,6 +308,40 @@ func (client *Client) writeContext(ctx context.Context, value any) error {
 	return err
 }
 
+func (client *Client) triggerForceClose() {
+	client.forceOnce.Do(func() {
+		if client.forceClose != nil {
+			close(client.forceClose)
+		}
+	})
+}
+
+// pumpEvents is the sole writer and closer of client.events so readLoop and
+// forced shutdown timeouts can never race or panic on a closed channel.
+func (client *Client) pumpEvents() {
+	defer close(client.events)
+	defer close(client.pumpDone)
+	for {
+		select {
+		case n, ok := <-client.rawEvents:
+			if !ok {
+				return
+			}
+			select {
+			case client.events <- n:
+			case <-client.closing:
+				return
+			case <-client.forceClose:
+				return
+			}
+		case <-client.closing:
+			return
+		case <-client.forceClose:
+			return
+		}
+	}
+}
+
 func (client *Client) readLoop(stdout io.Reader) {
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
@@ -290,31 +369,33 @@ func (client *Client) readLoop(stdout io.Reader) {
 		if message.Method != "" {
 			client.observeUserInputEvent(message)
 			select {
-			case client.events <- Notification{Method: message.Method, Params: message.Params}:
+			case client.rawEvents <- Notification{Method: message.Method, Params: message.Params}:
 			case <-client.closing:
-				// Closing callers have finished consuming their turn. Drain the
-				// process output so a full notification buffer cannot block exit.
+			case <-client.forceClose:
 			case <-client.done:
-				return
 			}
 		}
 	}
+	close(client.rawEvents)
 	err := scanner.Err()
-	if err != nil && client.cmd.Process != nil {
-		_ = client.cmd.Process.Kill()
-	}
-	waitErr := client.cmd.Wait()
-	if err == nil {
-		err = waitErr
+	if client.cmd != nil {
+		if err != nil && client.cmd.Process != nil {
+			_ = client.cmd.Process.Kill()
+		}
+		waitErr := client.cmd.Wait()
+		if err == nil {
+			err = waitErr
+		}
 	}
 	if err != nil {
-		detail := client.stderr.String()
-		if len(detail) > 800 {
-			detail = detail[len(detail)-800:]
-		}
+		detail := client.stderr.Tail(800)
 		if detail != "" {
 			err = fmt.Errorf("codex app-server stopped: %w: %s", err, detail)
 		}
+	}
+	select {
+	case <-client.pumpDone:
+	case <-client.forceClose:
 	}
 	client.shutdown(err)
 }
@@ -357,7 +438,6 @@ func (client *Client) shutdown(err error) {
 			delete(client.pending, id)
 		}
 		client.mu.Unlock()
-		close(client.events)
 	})
 }
 
@@ -368,12 +448,13 @@ func (client *Client) Close() error {
 	default:
 	}
 	_ = client.closeInput()
-	if client.cmd.Process != nil {
+	if client.cmd != nil && client.cmd.Process != nil {
 		_ = client.cmd.Process.Kill()
 	}
 	select {
 	case <-client.done:
 	case <-time.After(5 * time.Second):
+		client.triggerForceClose()
 		client.shutdown(errors.New("timed out stopping codex app-server"))
 	}
 	return nil
