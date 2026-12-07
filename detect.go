@@ -16,6 +16,10 @@ import (
 
 var versionPattern = regexp.MustCompile(`\b(\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\b`)
 
+// versionProbeTimeout bounds reading a CLI's version: on a loaded Windows
+// machine starting the CLI alone can take more than two seconds.
+const versionProbeTimeout = 5 * time.Second
+
 // Installation is one catalog definition resolved on the current machine.
 type Installation struct {
 	ID           string       `json:"id"`
@@ -101,7 +105,7 @@ func DetectOnPath(ctx context.Context, binary, versionFlag string, timeout time.
 		return path, "", nil
 	}
 	if timeout <= 0 {
-		timeout = 2 * time.Second
+		timeout = versionProbeTimeout
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -124,7 +128,7 @@ func probeVersion(ctx context.Context, kind Kind, path string, args []string) st
 	if len(args) == 0 {
 		return ""
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, versionProbeTimeout)
 	defer cancel()
 	output, err := runVersion(probeCtx, kind, path, args)
 	if err != nil {

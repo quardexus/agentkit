@@ -64,7 +64,7 @@ func NewDetector(options DetectorOptions) *Detector {
 	}
 	timeout := options.Timeout
 	if timeout <= 0 {
-		timeout = 3 * time.Second
+		timeout = versionProbeTimeout
 	}
 	return &Detector{
 		catalog: catalog, lookupPath: lookup, stat: stat,
