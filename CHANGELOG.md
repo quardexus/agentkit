@@ -1,3 +1,8 @@
+# AgentKit 0.1.15
+
+- Codex app-server client: a forced shutdown while Codex was still sending notifications could panic with a send on a closed channel; the notification channel now has one writer, which also closes it, and the stderr tail is a bounded, locked buffer.
+- CLI version probes in `Detect`, `DetectOnPath` and the `Detector` share one five-second bound: starting a CLI on a loaded Windows machine can take more than two seconds, which returned an empty version.
+
 # AgentKit 0.1.14
 
 - Restore optional on-demand history for Claude and Codex JSONL transcripts: `ReadHistory` (archive view, Claude `resume_branch`) and `ReadRecord` (`raw_ref` byte windows, `text_ref` UTF-8 text windows). The catalog advertises it as `Capabilities.ReadHistory`; listing still reads metadata only. Claude reads the resumable copy DescribeSession selects; a Codex transcript naming another session is not served.
