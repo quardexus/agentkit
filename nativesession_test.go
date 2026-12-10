@@ -20,13 +20,13 @@ const (
 	testOtherID  = "7c4d2b1a-0e9f-4a8b-9c7d-6e5f4a3b2c1d"
 )
 
-// Flags as Multidex passes them today (inference/cli.go), per CLI and policy.
+// Representative CLI flags as a host passes them, per CLI and policy.
 var (
 	testClaudeOrdinary = []string{"-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--tools", "", "--permission-mode", "dontAsk"}
-	testClaudeManaged  = append(slices.Clone(testClaudeOrdinary), "--safe-mode", "--strict-mcp-config", "--permission-prompts", "none", "--system-prompt-file", "/data/runtime/native-cli/claude/root.md")
+	testClaudeManaged  = append(slices.Clone(testClaudeOrdinary), "--safe-mode", "--strict-mcp-config", "--permission-prompts", "none", "--system-prompt-file", "/tmp/agentkit-test/claude/root.md")
 	testCodexOrdinary  = []string{"--json", "-c", `sandbox_mode="read-only"`, "--skip-git-repo-check"}
-	testCodexManaged   = append(slices.Clone(testCodexOrdinary), "-c", `model_instructions_file="/data/runtime/native-cli/codex/root.md"`, "--disable", "shell_tool", "--disable", "multi_agent")
-	testAgyManaged     = []string{"--sandbox", "--disable-slash-commands", "--print-timeout", "24h", "--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", "/data/runtime/native-cli/agy.schema/response-schema.json"}
+	testCodexManaged   = append(slices.Clone(testCodexOrdinary), "-c", `model_instructions_file="/tmp/agentkit-test/codex/root.md"`, "--disable", "shell_tool", "--disable", "multi_agent")
+	testAgyManaged     = []string{"--sandbox", "--disable-slash-commands", "--print-timeout", "24h", "--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", "/tmp/agentkit-test/agy/response-schema.json"}
 	testAgyOrdinary    = []string{"--sandbox", "--dangerously-skip-permissions", "--disable-slash-commands", "--print-timeout", "24h", "--input-format", "stream-json", "--output-format=stream-json"}
 )
 
@@ -69,7 +69,7 @@ func TestValidateNativeIDIsAnArgvGuard(t *testing.T) {
 			}
 		}
 		for _, id := range []string{
-			"", "-", "--help", "-c", "--continue", "--last", "multidex-thread",
+			"", "-", "--help", "-c", "--continue", "--last", "session-thread",
 			strings.ToUpper(testClaudeID), "{" + testClaudeID + "}", "urn:uuid:" + testClaudeID,
 			strings.ReplaceAll(testClaudeID, "-", ""), testClaudeID[:35], testClaudeID + "0",
 			" " + testClaudeID, testClaudeID + "\n", testClaudeID[:35] + "\x00", testClaudeID + " --continue",
@@ -95,12 +95,12 @@ func TestTurnArgvGolden(t *testing.T) {
 		want []string
 	}{{
 		name: "claude create ordinary",
-		opts: TurnArgvOptions{Kind: KindClaude, NewID: testClaudeID, Flags: join(testClaudeOrdinary, []string{"-n", "Multidex 1a2b3c4d"})},
-		want: join(testClaudeOrdinary, []string{"-n", "Multidex 1a2b3c4d", "--session-id", testClaudeID}),
+		opts: TurnArgvOptions{Kind: KindClaude, NewID: testClaudeID, Flags: join(testClaudeOrdinary, []string{"-n", "Session 1a2b3c4d"})},
+		want: join(testClaudeOrdinary, []string{"-n", "Session 1a2b3c4d", "--session-id", testClaudeID}),
 	}, {
 		name: "claude create managed",
-		opts: TurnArgvOptions{Kind: KindClaude, NewID: testClaudeID, Model: "opus[1m]", Flags: join(testClaudeManaged, []string{"-n", "Multidex 1a2b3c4d"})},
-		want: join(testClaudeManaged, []string{"-n", "Multidex 1a2b3c4d", "--model", "opus[1m]", "--session-id", testClaudeID}),
+		opts: TurnArgvOptions{Kind: KindClaude, NewID: testClaudeID, Model: "opus[1m]", Flags: join(testClaudeManaged, []string{"-n", "Session 1a2b3c4d"})},
+		want: join(testClaudeManaged, []string{"-n", "Session 1a2b3c4d", "--model", "opus[1m]", "--session-id", testClaudeID}),
 	}, {
 		name: "claude resume managed",
 		opts: TurnArgvOptions{Kind: KindClaude, ResumeID: testClaudeID, Model: "opus[1m]", Flags: testClaudeManaged},

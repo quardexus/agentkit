@@ -1,3 +1,8 @@
+# AgentKit 0.1.16
+
+- Rename the Windows private launcher desktop to `AgentKitHidden` and neutralize CLI diagnostic source descriptions for standalone SDK distribution.
+- Add `.gitignore`, clean `.gitattributes`, and ensure consistent SPDX/copyright headers across all Go source files.
+
 # AgentKit 0.1.15
 
 - Codex app-server client: a forced shutdown while Codex was still sending notifications could panic with a send on a closed channel; the notification channel now has one writer, which also closes it, and the stderr tail is a bounded, locked buffer.

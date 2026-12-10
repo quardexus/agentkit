@@ -489,7 +489,7 @@ var nativeIDRules = map[Kind][]nativeIDRule{
 	}},
 	KindClaude: {{
 		discriminator: "type", types: []string{"system"}, key: "session_id",
-		source:  "system/init frame builder in the Claude Code 2.1.280 binary; system/status in Multidex fixtures",
+		source:  "observed Claude Code 2.1.280 stream-json system/init and system/status frames",
 		example: `{"type":"system","subtype":"init","cwd":"/work","session_id":"9b2f4c1e-7d3a-4f60-8e21-5a9c0b7d4e13","tools":[]}`,
 	}, {
 		discriminator: "type", types: []string{"result"}, key: "session_id",
@@ -659,17 +659,17 @@ var sessionFailureRules = map[Kind][]sessionFailureRule{
 	}, {
 		pattern: regexp.MustCompile(`(?i)failed to resume session|--resume session load failed`),
 		err:     ErrNativeSessionUnavailable, reason: "load_failed",
-		source:  "Claude Code 2.1.280 binary, --resume of an unreadable transcript",
+		source:  "observed Claude Code 2.1.280 stderr on --resume of an unreadable transcript",
 		example: "--resume session load failed (ENOENT): Unable to load transcript from file",
 	}, {
 		pattern: regexp.MustCompile(`(?i)invalid session id`),
 		err:     ErrNativeSessionUnavailable, reason: "invalid_id",
-		source:  "Claude Code 2.1.280 binary, id that is not a UUID",
+		source:  "observed Claude Code 2.1.280 stderr on non-UUID session id",
 		example: "Error: Invalid session ID. Must be a valid UUID.",
 	}, {
 		pattern: regexp.MustCompile(`(?i)session id \S+ is already in use`),
 		err:     ErrNativeSessionBusy, reason: "in_use",
-		source:  "Claude Code 2.1.280 binary, --session-id of an id that already exists",
+		source:  "observed Claude Code 2.1.280 stderr on --session-id of an existing id",
 		example: "claude: exit status 1: Error: Session ID 9b2f4c1e-7d3a-4f60-8e21-5a9c0b7d4e13 is already in use.",
 	}},
 	KindCodex: {{
@@ -680,7 +680,7 @@ var sessionFailureRules = map[Kind][]sessionFailureRule{
 	}, {
 		pattern: regexp.MustCompile(`(?i)thread not found`),
 		err:     ErrNativeSessionUnavailable, reason: "not_found", provisional: true,
-		source:  "codex-cli 0.156.0 binary strings; the text `exec resume` prints is unverified",
+		source:  "codex-cli 0.156.0 diagnostic pattern; exact `exec resume` wording is provisional",
 		example: "Error: thread not found: 0199a6c2-5b7e-7c10-9d4f-3e2a1b0c9d8e",
 	}},
 	KindAgyCLI: {{
@@ -693,12 +693,12 @@ var sessionFailureRules = map[Kind][]sessionFailureRule{
 	}, {
 		pattern: regexp.MustCompile(`(?i)ignoring --conversation`),
 		err:     ErrNativeSessionUnavailable, reason: "not_found",
-		source:  "agy 1.2.10 binary: Conversation %s not found, ignoring --conversation flag (not printed in stream-json print mode)",
+		source:  "agy 1.2.10 diagnostic message when --conversation is ignored (not printed in stream-json print mode)",
 		example: "Conversation 35f24ff6-0f13-489f-aee8-3ac0f306209b not found, ignoring --conversation flag",
 	}, {
 		pattern: regexp.MustCompile(`(?i)already open in another cli instance`),
 		err:     ErrNativeSessionBusy, reason: "open_elsewhere", provisional: true,
-		source:  "agy 1.2.10 binary advisory banner (changelog 1.1.10); whether print mode shows it is unverified",
+		source:  "agy 1.2.10 advisory banner (changelog 1.1.10); whether print mode shows it is provisional",
 		example: "When you opened this conversation it was already open in another CLI instance on this machine.",
 	}},
 }

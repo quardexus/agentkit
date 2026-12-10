@@ -273,8 +273,8 @@ func TestAgyDiscoveryKeepsUpdaterGrandchildrenOffTheUserDesktop(t *testing.T) {
 			t.Setenv(agentLaunchHelperReport, report)
 			t.Setenv(agentLaunchHelperProbe, "version")
 			// The desktop is the assertion, not the speed: a loaded CI runner
-			// (Multidex pipeline 1377) took more than five seconds to start a
-			// helper, so every probe here gets a generous budget.
+			// can take more than five seconds to start a helper, so every probe
+			// here gets a generous budget.
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			args := []string{"-test.run=^TestAgentLaunchHelperProcess$"}

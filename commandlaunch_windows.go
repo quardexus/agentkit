@@ -37,7 +37,7 @@ import (
 // window created anywhere in its process tree opens there instead of on the
 // user's screen. Pipes, environment, working directory, job-object guarding and
 // context cancellation behave exactly as with os/exec.
-const hiddenAgentDesktopName = "MultidexAgentHidden"
+const hiddenAgentDesktopName = "AgentKitHidden"
 
 // agentLaunchWaitDelay bounds how long Wait keeps draining the stdio copiers
 // after the child exited, mirroring exec.Cmd.WaitDelay: a leftover descendant
