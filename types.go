@@ -70,6 +70,10 @@ const (
 	EvToolResult         EventKind = "tool_result"
 	EvError              EventKind = "error"
 	EvDone               EventKind = "done"
+	EvThought            EventKind = "thought"
+	EvPlan               EventKind = "plan"
+	EvUsage              EventKind = "usage"
+	EvSessionState       EventKind = "session_state"
 	EvPermissionRequest  EventKind = "permission_request"
 	EvPermissionResolved EventKind = "permission_resolved"
 )

@@ -28,6 +28,7 @@ type Options struct {
 	Args             []string
 	Env              map[string]string
 	Cwd              string
+	MCPServers       []MCPServer
 	ClientInfo       ClientInfo
 	Policy           Policy
 	HandshakeTimeout time.Duration
@@ -223,27 +224,44 @@ func (c *Client) Logout(ctx context.Context) error {
 	return c.call(hctx, "logout", map[string]any{}, nil)
 }
 
-// NewSession calls session/new under HandshakeTimeout.
+func mcpServersWire(servers []MCPServer) any {
+	if len(servers) == 0 {
+		return []any{}
+	}
+	return servers
+}
+
+// NewSession calls session/new under HandshakeTimeout using Options.MCPServers.
 func (c *Client) NewSession(ctx context.Context, cwd string) (SessionResponse, error) {
+	return c.NewSessionWithMCP(ctx, cwd, c.opts.MCPServers)
+}
+
+// NewSessionWithMCP calls session/new with explicit MCP servers.
+func (c *Client) NewSessionWithMCP(ctx context.Context, cwd string, servers []MCPServer) (SessionResponse, error) {
 	hctx, cancel := context.WithTimeout(ctx, c.opts.HandshakeTimeout)
 	defer cancel()
 	var res SessionResponse
 	err := c.call(hctx, "session/new", map[string]any{
 		"cwd":        cwd,
-		"mcpServers": []any{},
+		"mcpServers": mcpServersWire(servers),
 	}, &res)
 	return res, err
 }
 
-// LoadSession calls session/load under HandshakeTimeout.
+// LoadSession calls session/load under HandshakeTimeout using Options.MCPServers.
 func (c *Client) LoadSession(ctx context.Context, sessionID, cwd string) (SessionResponse, error) {
+	return c.LoadSessionWithMCP(ctx, sessionID, cwd, c.opts.MCPServers)
+}
+
+// LoadSessionWithMCP calls session/load with explicit MCP servers.
+func (c *Client) LoadSessionWithMCP(ctx context.Context, sessionID, cwd string, servers []MCPServer) (SessionResponse, error) {
 	hctx, cancel := context.WithTimeout(ctx, c.opts.HandshakeTimeout)
 	defer cancel()
 	var res SessionResponse
 	err := c.call(hctx, "session/load", map[string]any{
 		"sessionId":  sessionID,
 		"cwd":        cwd,
-		"mcpServers": []any{},
+		"mcpServers": mcpServersWire(servers),
 	}, &res)
 	if res.SessionID == "" {
 		res.SessionID = sessionID

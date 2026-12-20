@@ -5,6 +5,7 @@ package acp_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quardexus/agentkit"
 	"github.com/quardexus/agentkit/acp"
 	"github.com/quardexus/agentkit/acp/acptest"
 )
@@ -197,5 +199,76 @@ func TestACPPermissionsWorkspaceBoundsAndBYOK(t *testing.T) {
 	}, false)
 	if err != nil || outByok.Text != "byok-verified" {
 		t.Fatalf("BYOK out=%+v err=%v", outByok, err)
+	}
+}
+
+func TestACPMCPServersModeAndPolymorphicUpdates(t *testing.T) {
+	dir := t.TempDir()
+	opts := mockOptions(t, map[string]string{
+		"ACPTEST_EMIT_RICH": "1",
+		"ACPTEST_ECHO_MCP":  "1",
+		"ACPTEST_ECHO_MODE": "1",
+	}, acp.Policy{WorkspaceDir: dir})
+	opts.MCPServers = []acp.MCPServer{{
+		Name:    "multigen",
+		Command: "multigen",
+		Args:    []string{"mcp-bridge"},
+		Env:     []acp.EnvVar{{Name: "MULTIGEN_SESSION_ID", Value: "s-1"}},
+	}}
+	c, err := acp.Start(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	var sawPlan, sawDiff, sawMode bool
+	var thoughtEv agentkit.Event
+	out, err := c.RunTurn(context.Background(), acp.TurnOptions{
+		Cwd:    dir,
+		Mode:   "plan",
+		Prompt: []acp.ContentBlock{{Type: "text", Text: "make a diff"}},
+		OnToolCall: func(u acp.SessionUpdate) {
+			if len(u.ToolContent) == 1 && u.ToolContent[0].Type == "diff" && u.ToolContent[0].Path == "main.go" {
+				sawDiff = true
+				ev, ok := acp.ConvertEvent("opencode", "s-1", u)
+				if !ok || !strings.Contains(string(ev.Payload), `"oldText":"old"`) {
+					t.Errorf("expected diff payload in ConvertEvent, got ok=%v payload=%s", ok, string(ev.Payload))
+				}
+			}
+		},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Modes == nil || len(out.Modes.AvailableModes) != 3 {
+		t.Fatalf("expected available modes, got %+v", out.Modes)
+	}
+	if !strings.Contains(out.Text, `"name":"multigen"`) {
+		t.Fatalf("expected mcpServers echoed, got %q", out.Text)
+	}
+	if !strings.Contains(out.Text, "[mode:plan]") {
+		t.Fatalf("expected mode=plan echoed, got %q", out.Text)
+	}
+	if !sawDiff {
+		t.Fatal("expected polymorphic tool_call_update diff content")
+	}
+
+	// Verify ConvertEvent for plan, thought, usage, and mode update.
+	planEv, ok := acp.ConvertEvent("opencode", "s-1", acp.SessionUpdate{
+		SessionUpdate: "plan",
+		Entries:       json.RawMessage(`[{"content":"Step 1","status":"completed"}]`),
+	})
+	sawPlan = ok && planEv.Kind == agentkit.EvPlan && strings.Contains(string(planEv.Payload), "Step 1")
+	thoughtEv, ok = acp.ConvertEvent("opencode", "s-1", acp.SessionUpdate{
+		SessionUpdate: "agent_thought_chunk",
+		Content:       &acp.ContentBlock{Type: "text", Text: "hmm"},
+	})
+	modeEv, modeOK := acp.ConvertEvent("opencode", "s-1", acp.SessionUpdate{
+		SessionUpdate: "current_mode_update",
+		CurrentModeID: "plan",
+	})
+	sawMode = modeOK && modeEv.Kind == agentkit.EvSessionState && strings.Contains(string(modeEv.Payload), `"currentModeId":"plan"`)
+	if !sawPlan || !ok || thoughtEv.Kind != agentkit.EvThought || !sawMode {
+		t.Fatalf("ConvertEvent failed: sawPlan=%v thought=%+v sawMode=%v", sawPlan, thoughtEv, sawMode)
 	}
 }

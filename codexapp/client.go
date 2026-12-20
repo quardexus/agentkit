@@ -121,6 +121,7 @@ type Client struct {
 	lastErr    error
 	stderr     boundedStderr
 	userInput  *userInputState
+	approvals  *approvalState
 }
 
 // Start launches `codex app-server` and completes the required handshake.
@@ -139,6 +140,9 @@ type StartOptions struct {
 	// OnUserInput handles native clarifications asynchronously. Permission,
 	// command, file, and MCP approval requests are never sent to this callback.
 	OnUserInput func(context.Context, json.RawMessage) (json.RawMessage, error)
+	// OnApproval handles server-initiated command, file-change, and patch
+	// approval requests asynchronously.
+	OnApproval func(context.Context, string, json.RawMessage) (json.RawMessage, error)
 }
 
 // StartWithOptions is Start with explicit per-process working directory and
@@ -188,6 +192,9 @@ func StartWithOptions(ctx context.Context, executable string, info ClientInfo, o
 	}
 	if options.OnUserInput != nil {
 		client.userInput = newUserInputState(options.OnUserInput)
+	}
+	if options.OnApproval != nil {
+		client.approvals = newApprovalState(options.OnApproval)
 	}
 	command.Stderr = &client.stderr
 	if err := command.Start(); err != nil {
@@ -358,8 +365,10 @@ func (client *Client) readLoop(stdout io.Reader) {
 			if client.handleUserInput(message) {
 				continue
 			}
-			// Hosts can add approval handling later. Until then, fail closed so
-			// a server-initiated request never leaves a turn hanging forever.
+			if client.handleApproval(message) {
+				continue
+			}
+			// Fail closed so an unsupported server-initiated request never hangs.
 			_ = client.write(map[string]any{
 				"id":    json.RawMessage(message.ID),
 				"error": rpcError{Code: -32601, Message: "server request is not supported by this client"},
@@ -368,6 +377,7 @@ func (client *Client) readLoop(stdout io.Reader) {
 		}
 		if message.Method != "" {
 			client.observeUserInputEvent(message)
+			client.observeApprovalEvent(message)
 			select {
 			case client.rawEvents <- Notification{Method: message.Method, Params: message.Params}:
 			case <-client.closing:
@@ -428,6 +438,7 @@ func (client *Client) removePending(id int64) {
 func (client *Client) shutdown(err error) {
 	client.closeOnce.Do(func() {
 		client.cancelUserInputs()
+		client.cancelApprovals()
 		client.errMu.Lock()
 		client.lastErr = err
 		client.errMu.Unlock()
@@ -467,6 +478,7 @@ func (client *Client) closeInput() error {
 		return nil
 	}
 	client.cancelUserInputs()
+	client.cancelApprovals()
 	if client.closing != nil {
 		close(client.closing)
 	}

@@ -231,9 +231,42 @@ type Usage struct {
 	Size         int64 `json:"size,omitempty"`
 }
 
+type MCPServer struct {
+	Type    string   `json:"type,omitempty"`
+	Name    string   `json:"name"`
+	Command string   `json:"command,omitempty"`
+	Args    []string `json:"args,omitempty"`
+	Env     []EnvVar `json:"env,omitempty"`
+	URL     string   `json:"url,omitempty"`
+	Headers []EnvVar `json:"headers,omitempty"`
+}
+
+type PlanEntry struct {
+	Content  string `json:"content"`
+	Priority string `json:"priority,omitempty"`
+	Status   string `json:"status,omitempty"`
+}
+
+type ToolCallLocation struct {
+	Path string `json:"path"`
+	Line *int   `json:"line,omitempty"`
+}
+
+type ToolCallContent struct {
+	Type       string        `json:"type"` // "content" | "diff" | "terminal"
+	Content    *ContentBlock `json:"content,omitempty"`
+	Path       string        `json:"path,omitempty"`
+	OldText    *string       `json:"oldText,omitempty"`
+	NewText    *string       `json:"newText,omitempty"`
+	TerminalID string        `json:"terminalId,omitempty"`
+}
+
 type SessionUpdate struct {
 	SessionUpdate string                `json:"sessionUpdate"`
-	Content       *ContentBlock         `json:"content,omitempty"`
+	Content       *ContentBlock         `json:"-"`
+	ToolContent   []ToolCallContent     `json:"-"`
+	Locations     []ToolCallLocation    `json:"locations,omitempty"`
+	PlanEntries   []PlanEntry           `json:"-"`
 	ToolCallID    string                `json:"toolCallId,omitempty"`
 	Title         string                `json:"title,omitempty"`
 	Kind          string                `json:"kind,omitempty"`
@@ -246,6 +279,61 @@ type SessionUpdate struct {
 	Used          int64                 `json:"used,omitempty"`
 	Size          int64                 `json:"size,omitempty"`
 	Usage         *Usage                `json:"usage,omitempty"`
+}
+
+func (u *SessionUpdate) UnmarshalJSON(data []byte) error {
+	type sessionUpdateAlias SessionUpdate
+	var raw struct {
+		sessionUpdateAlias
+		RawContent json.RawMessage `json:"content,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*u = SessionUpdate(raw.sessionUpdateAlias)
+	trimmed := raw.RawContent
+	for len(trimmed) > 0 && (trimmed[0] == ' ' || trimmed[0] == '\t' || trimmed[0] == '\r' || trimmed[0] == '\n') {
+		trimmed = trimmed[1:]
+	}
+	if len(trimmed) > 0 {
+		switch trimmed[0] {
+		case '{':
+			var block ContentBlock
+			if err := json.Unmarshal(trimmed, &block); err != nil {
+				return err
+			}
+			u.Content = &block
+		case '[':
+			var items []ToolCallContent
+			if err := json.Unmarshal(trimmed, &items); err != nil {
+				return err
+			}
+			u.ToolContent = items
+		}
+	}
+	if u.SessionUpdate == "plan" && len(u.Entries) > 0 {
+		var entries []PlanEntry
+		if json.Unmarshal(u.Entries, &entries) == nil {
+			u.PlanEntries = entries
+		}
+	}
+	return nil
+}
+
+func (u SessionUpdate) MarshalJSON() ([]byte, error) {
+	type sessionUpdateAlias SessionUpdate
+	out := struct {
+		sessionUpdateAlias
+		Content any `json:"content,omitempty"`
+	}{
+		sessionUpdateAlias: sessionUpdateAlias(u),
+	}
+	if u.Content != nil {
+		out.Content = u.Content
+	} else if len(u.ToolContent) > 0 {
+		out.Content = u.ToolContent
+	}
+	return json.Marshal(out)
 }
 
 type PermissionOption struct {

@@ -20,6 +20,8 @@ type TurnOptions struct {
 	Cwd        string
 	Model      string
 	Effort     string
+	Mode       string
+	MCPServers []MCPServer
 	Prompt     []ContentBlock
 	OnSession  func(sessionID string) error
 	OnDispatch func() error
@@ -31,15 +33,17 @@ type TurnOptions struct {
 
 // TurnOutcome summarizes the result of a high-level ACP turn.
 type TurnOutcome struct {
-	SessionID    string
-	Text         string
-	Thought      string
-	StopReason   string
-	InputNotSent bool
-	Reseeded     bool
-	Usage        *Usage
-	Models       []ModelInfo
-	Efforts      []ConfigOptionValue
+	SessionID     string
+	Text          string
+	Thought       string
+	StopReason    string
+	InputNotSent  bool
+	Reseeded      bool
+	Usage         *Usage
+	Models        []ModelInfo
+	Efforts       []ConfigOptionValue
+	Modes         *SessionModeState
+	ConfigOptions []SessionConfigOption
 }
 
 // RunTurn runs initialize (if needed), creates or resumes/loads a session,
@@ -61,17 +65,21 @@ func (c *Client) RunTurn(ctx context.Context, opts TurnOptions, allowReseed bool
 		sessResp SessionResponse
 		err      error
 	)
+	servers := opts.MCPServers
+	if len(servers) == 0 {
+		servers = c.opts.MCPServers
+	}
 	if opts.SessionID != "" {
 		if initRes.AgentCapabilities.CanResume() {
 			sessResp, err = c.ResumeSession(ctx, opts.SessionID, opts.Cwd)
 		} else if initRes.AgentCapabilities.LoadSession {
-			sessResp, err = c.LoadSession(ctx, opts.SessionID, opts.Cwd)
+			sessResp, err = c.LoadSessionWithMCP(ctx, opts.SessionID, opts.Cwd, servers)
 		} else {
 			err = ErrResourceNotFound
 		}
 		if err != nil {
 			if allowReseed && errors.Is(err, ErrResourceNotFound) {
-				sessResp, err = c.NewSession(ctx, opts.Cwd)
+				sessResp, err = c.NewSessionWithMCP(ctx, opts.Cwd, servers)
 				if err != nil {
 					return outcome, err
 				}
@@ -81,13 +89,15 @@ func (c *Client) RunTurn(ctx context.Context, opts TurnOptions, allowReseed bool
 			}
 		}
 	} else {
-		sessResp, err = c.NewSession(ctx, opts.Cwd)
+		sessResp, err = c.NewSessionWithMCP(ctx, opts.Cwd, servers)
 		if err != nil {
 			return outcome, err
 		}
 	}
 
 	outcome.SessionID = sessResp.SessionID
+	outcome.Modes = sessResp.Modes
+	outcome.ConfigOptions = sessResp.ConfigOptions
 	if opts.OnSession != nil && sessResp.SessionID != "" {
 		if err := opts.OnSession(sessResp.SessionID); err != nil {
 			return outcome, err
@@ -98,20 +108,30 @@ func (c *Client) RunTurn(ctx context.Context, opts TurnOptions, allowReseed bool
 	outcome.Models = models
 	outcome.Efforts = efforts
 
+	if opts.Mode != "" {
+		if err := c.SetMode(ctx, sessResp.SessionID, opts.Mode); err != nil {
+			return outcome, err
+		}
+	}
 	if opts.Model != "" && modelCfgID != "" {
 		updated, err := c.SetConfigOption(ctx, sessResp.SessionID, modelCfgID, opts.Model)
 		if err != nil {
 			return outcome, err
 		}
 		if len(updated) > 0 {
+			outcome.ConfigOptions = updated
 			models, _, _, efforts, _, effortCfgID = ExtractModels(updated, sessResp.Models)
 			outcome.Models = models
 			outcome.Efforts = efforts
 		}
 	}
 	if opts.Effort != "" && effortCfgID != "" {
-		if _, err := c.SetConfigOption(ctx, sessResp.SessionID, effortCfgID, opts.Effort); err != nil {
+		updated, err := c.SetConfigOption(ctx, sessResp.SessionID, effortCfgID, opts.Effort)
+		if err != nil {
 			return outcome, err
+		}
+		if len(updated) > 0 {
+			outcome.ConfigOptions = updated
 		}
 	}
 
@@ -207,11 +227,50 @@ func ConvertEvent(provider agentkit.Kind, sessionID string, u SessionUpdate) (ag
 		}
 		return ev, ev.Text != ""
 	case "agent_thought_chunk":
-		ev.Kind = agentkit.EvStatus
+		ev.Kind = agentkit.EvThought
 		if u.Content != nil {
 			ev.Text = u.Content.Text
 		}
 		return ev, ev.Text != ""
+	case "plan":
+		ev.Kind = agentkit.EvPlan
+		entries := u.Entries
+		if len(entries) == 0 && len(u.PlanEntries) > 0 {
+			entries, _ = json.Marshal(u.PlanEntries)
+		}
+		if len(entries) == 0 {
+			entries = json.RawMessage(`[]`)
+		}
+		raw, _ := json.Marshal(map[string]any{"entries": json.RawMessage(entries)})
+		ev.Payload = raw
+		return ev, true
+	case "usage_update":
+		ev.Kind = agentkit.EvUsage
+		usage := Usage{Used: u.Used, Size: u.Size}
+		if u.Usage != nil {
+			usage = *u.Usage
+			if usage.Used == 0 {
+				usage.Used = u.Used
+			}
+			if usage.Size == 0 {
+				usage.Size = u.Size
+			}
+		}
+		raw, _ := json.Marshal(usage)
+		ev.Payload = raw
+		return ev, true
+	case "current_mode_update", "config_option_update":
+		ev.Kind = agentkit.EvSessionState
+		state := map[string]any{}
+		if u.CurrentModeID != "" {
+			state["currentModeId"] = u.CurrentModeID
+		}
+		if len(u.ConfigOptions) > 0 {
+			state["configOptions"] = u.ConfigOptions
+		}
+		raw, _ := json.Marshal(state)
+		ev.Payload = raw
+		return ev, len(state) > 0
 	case "tool_call":
 		ev.Kind = agentkit.EvToolUse
 		ev.Tool = u.Title
@@ -220,17 +279,50 @@ func ConvertEvent(provider agentkit.Kind, sessionID string, u SessionUpdate) (ag
 		}
 		ev.ToolInput = u.RawInput
 		ev.RequestID = u.ToolCallID
+		payload := map[string]any{}
+		if u.Kind != "" {
+			payload["kind"] = u.Kind
+		}
+		if u.Status != "" {
+			payload["status"] = u.Status
+		}
+		if len(u.Locations) > 0 {
+			payload["locations"] = u.Locations
+		}
+		if len(u.ToolContent) > 0 {
+			payload["content"] = u.ToolContent
+		}
+		if len(u.RawInput) > 0 {
+			payload["rawInput"] = json.RawMessage(u.RawInput)
+		}
+		if len(payload) > 0 {
+			ev.Payload, _ = json.Marshal(payload)
+		}
 		return ev, true
 	case "tool_call_update":
 		ev.Kind = agentkit.EvToolResult
 		ev.Tool = u.Title
 		ev.RequestID = u.ToolCallID
-		if len(u.RawOutput) > 0 {
-			ev.Payload = u.RawOutput
-		} else {
-			raw, _ := json.Marshal(map[string]any{"status": u.Status})
-			ev.Payload = raw
+		payload := map[string]any{}
+		if u.Kind != "" {
+			payload["kind"] = u.Kind
 		}
+		if u.Status != "" {
+			payload["status"] = u.Status
+		}
+		if len(u.Locations) > 0 {
+			payload["locations"] = u.Locations
+		}
+		if len(u.ToolContent) > 0 {
+			payload["content"] = u.ToolContent
+		}
+		if len(u.RawOutput) > 0 {
+			payload["rawOutput"] = json.RawMessage(u.RawOutput)
+		}
+		if len(payload) == 0 {
+			payload["status"] = u.Status
+		}
+		ev.Payload, _ = json.Marshal(payload)
 		return ev, true
 	default:
 		return agentkit.Event{}, false

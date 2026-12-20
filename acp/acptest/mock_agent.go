@@ -63,6 +63,8 @@ func ServeMockAgentStdio(stdin io.Reader, stdout io.Writer) error {
 	sessions := map[string]bool{}
 	var model = "mock-model-a"
 	var effort = "medium"
+	var mode = "code"
+	var lastMCPServers json.RawMessage
 
 	scanner := bufio.NewScanner(stdin)
 	scanner.Buffer(make([]byte, 16<<10), 16<<20)
@@ -150,9 +152,44 @@ func ServeMockAgentStdio(stdin io.Reader, stdout io.Writer) error {
 				reply(nil, map[string]any{"code": -32000, "message": "sign in required"})
 				continue
 			}
+			var np struct {
+				MCPServers json.RawMessage `json:"mcpServers"`
+			}
+			_ = json.Unmarshal(env.Params, &np)
+			if len(np.MCPServers) > 0 {
+				lastMCPServers = np.MCPServers
+			}
 			sid := fmt.Sprintf("sess-%d", len(sessions)+1)
 			sessions[sid] = true
-			reply(map[string]any{"sessionId": sid, "configOptions": configOptions()}, nil)
+			reply(map[string]any{
+				"sessionId":     sid,
+				"configOptions": configOptions(),
+				"modes": map[string]any{
+					"currentModeId": mode,
+					"availableModes": []map[string]any{
+						{"id": "code", "name": "Code"},
+						{"id": "plan", "name": "Plan"},
+						{"id": "ask", "name": "Ask"},
+					},
+				},
+			}, nil)
+		case "session/set_mode":
+			var p struct {
+				SessionID string `json:"sessionId"`
+				ModeID    string `json:"modeId"`
+			}
+			_ = json.Unmarshal(env.Params, &p)
+			if p.ModeID != "" {
+				mode = p.ModeID
+			}
+			send(map[string]any{
+				"jsonrpc": "2.0", "method": "session/update",
+				"params": map[string]any{
+					"sessionId": p.SessionID,
+					"update":    map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": mode},
+				},
+			})
+			reply(map[string]any{}, nil)
 		case "session/resume", "session/load":
 			var p struct {
 				SessionID string `json:"sessionId"`
@@ -293,7 +330,45 @@ func ServeMockAgentStdio(stdin io.Reader, stdout io.Writer) error {
 						},
 					},
 				})
+				if os.Getenv("ACPTEST_EMIT_RICH") == "1" || strings.Contains(promptText.String(), "diff") {
+					send(map[string]any{
+						"jsonrpc": "2.0", "method": "session/update",
+						"params": map[string]any{
+							"sessionId": p.SessionID,
+							"update": map[string]any{
+								"sessionUpdate": "plan",
+								"entries": []map[string]any{
+									{"content": "Read file", "priority": "high", "status": "completed"},
+									{"content": "Apply diff", "priority": "medium", "status": "in_progress"},
+								},
+							},
+						},
+					})
+					send(map[string]any{
+						"jsonrpc": "2.0", "method": "session/update",
+						"params": map[string]any{
+							"sessionId": p.SessionID,
+							"update": map[string]any{
+								"sessionUpdate": "tool_call_update",
+								"toolCallId":    "tc-diff-1",
+								"title":         "Edit main.go",
+								"kind":          "edit",
+								"status":        "completed",
+								"locations":     []map[string]any{{"path": "main.go", "line": 3}},
+								"content": []map[string]any{
+									{"type": "diff", "path": "main.go", "oldText": "old", "newText": "new"},
+								},
+							},
+						},
+					})
+				}
 				answer := fmt.Sprintf("echo(%s/%s): %s", model, effort, promptText.String())
+				if len(lastMCPServers) > 0 && os.Getenv("ACPTEST_ECHO_MCP") == "1" {
+					answer += " [mcp:" + string(lastMCPServers) + "]"
+				}
+				if os.Getenv("ACPTEST_ECHO_MODE") == "1" {
+					answer += " [mode:" + mode + "]"
+				}
 				if llmURL := os.Getenv("ACPTEST_LLM_URL"); llmURL != "" {
 					answer = callMockLLM(llmURL, model, promptText.String())
 				}
