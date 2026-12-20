@@ -72,7 +72,11 @@ type Definition struct {
 	Binaries    []string
 	Fallbacks   []PathCandidate
 	VersionArgs []string
-	Headless    bool
+	// Args are the default protocol invocation flags (e.g. ["--acp"] for ACP agents).
+	Args []string
+	// Env holds default environment variables (e.g. from acp.json).
+	Env      map[string]string
+	Headless bool
 	// PreferFallbacks lets a desktop surface prefer its bundled runtime over
 	// a same-named command on PATH. This keeps Codex GUI distinct from Codex
 	// CLI while retaining the same app-server protocol implementation.

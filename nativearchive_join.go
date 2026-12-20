@@ -161,16 +161,24 @@ func (a *joinedNativeArchive) DescribeSession(ctx context.Context, ref NativeSes
 	return descriptor, err
 }
 
-func (a *joinedNativeArchive) ReadHistory(ctx context.Context, _ NativeSessionRef, _ NativeHistoryOptions) (NativeHistoryPage, error) {
+func (a *joinedNativeArchive) ReadHistory(ctx context.Context, ref NativeSessionRef, options NativeHistoryOptions) (NativeHistoryPage, error) {
 	if err := ctx.Err(); err != nil {
 		return NativeHistoryPage{}, err
 	}
-	return NativeHistoryPage{}, ErrNotSupported
+	archive, _, err := a.source(ctx, ref)
+	if err != nil {
+		return NativeHistoryPage{}, err
+	}
+	return archive.ReadHistory(ctx, ref, options)
 }
 
-func (a *joinedNativeArchive) ReadRecord(ctx context.Context, _ NativeSessionRef, _ string, _ int64, _ int) (NativeRecordPage, error) {
+func (a *joinedNativeArchive) ReadRecord(ctx context.Context, ref NativeSessionRef, recordRef string, offset int64, limit int) (NativeRecordPage, error) {
 	if err := ctx.Err(); err != nil {
 		return NativeRecordPage{}, err
 	}
-	return NativeRecordPage{}, ErrNotSupported
+	archive, _, err := a.source(ctx, ref)
+	if err != nil {
+		return NativeRecordPage{}, err
+	}
+	return archive.ReadRecord(ctx, ref, recordRef, offset, limit)
 }

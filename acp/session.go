@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Quardexus
+
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/quardexus/agentkit"
+)
+
+// TurnOptions controls one high-level ACP turn over a Client.
+type TurnOptions struct {
+	SessionID  string // empty creates a new session; non-empty loads/resumes
+	Cwd        string
+	Model      string
+	Effort     string
+	Prompt     []ContentBlock
+	OnSession  func(sessionID string) error
+	OnDispatch func() error
+	OnDelta    func(text string)
+	OnThought  func(text string)
+	OnToolCall func(update SessionUpdate)
+	OnUsage    func(usage Usage)
+}
+
+// TurnOutcome summarizes the result of a high-level ACP turn.
+type TurnOutcome struct {
+	SessionID    string
+	Text         string
+	Thought      string
+	StopReason   string
+	InputNotSent bool
+	Reseeded     bool
+	Usage        *Usage
+	Models       []ModelInfo
+	Efforts      []ConfigOptionValue
+}
+
+// RunTurn runs initialize (if needed), creates or resumes/loads a session,
+// applies model/effort configOptions when requested, and executes session/prompt.
+// If SessionID cannot be resumed (-32002), allowReseed controls whether a fresh
+// session is created automatically.
+func (c *Client) RunTurn(ctx context.Context, opts TurnOptions, allowReseed bool) (TurnOutcome, error) {
+	outcome := TurnOutcome{InputNotSent: true}
+	initRes := c.InitResult()
+	if initRes.ProtocolVersion == 0 {
+		var err error
+		initRes, err = c.Initialize(ctx)
+		if err != nil {
+			return outcome, err
+		}
+	}
+
+	var (
+		sessResp SessionResponse
+		err      error
+	)
+	if opts.SessionID != "" {
+		if initRes.AgentCapabilities.CanResume() {
+			sessResp, err = c.ResumeSession(ctx, opts.SessionID, opts.Cwd)
+		} else if initRes.AgentCapabilities.LoadSession {
+			sessResp, err = c.LoadSession(ctx, opts.SessionID, opts.Cwd)
+		} else {
+			err = ErrResourceNotFound
+		}
+		if err != nil {
+			if allowReseed && errors.Is(err, ErrResourceNotFound) {
+				sessResp, err = c.NewSession(ctx, opts.Cwd)
+				if err != nil {
+					return outcome, err
+				}
+				outcome.Reseeded = true
+			} else {
+				return outcome, err
+			}
+		}
+	} else {
+		sessResp, err = c.NewSession(ctx, opts.Cwd)
+		if err != nil {
+			return outcome, err
+		}
+	}
+
+	outcome.SessionID = sessResp.SessionID
+	if opts.OnSession != nil && sessResp.SessionID != "" {
+		if err := opts.OnSession(sessResp.SessionID); err != nil {
+			return outcome, err
+		}
+	}
+
+	models, _, modelCfgID, efforts, _, effortCfgID := ExtractModels(sessResp.ConfigOptions, sessResp.Models)
+	outcome.Models = models
+	outcome.Efforts = efforts
+
+	if opts.Model != "" && modelCfgID != "" {
+		updated, err := c.SetConfigOption(ctx, sessResp.SessionID, modelCfgID, opts.Model)
+		if err != nil {
+			return outcome, err
+		}
+		if len(updated) > 0 {
+			models, _, _, efforts, _, effortCfgID = ExtractModels(updated, sessResp.Models)
+			outcome.Models = models
+			outcome.Efforts = efforts
+		}
+	}
+	if opts.Effort != "" && effortCfgID != "" {
+		if _, err := c.SetConfigOption(ctx, sessResp.SessionID, effortCfgID, opts.Effort); err != nil {
+			return outcome, err
+		}
+	}
+
+	var (
+		mu      sync.Mutex
+		text    strings.Builder
+		thought strings.Builder
+		usage   *Usage
+	)
+	prevHandler := func(string, SessionUpdate) {}
+	c.updateMu.RLock()
+	if c.onUpdate != nil {
+		prevHandler = c.onUpdate
+	}
+	c.updateMu.RUnlock()
+	c.SetUpdateHandler(func(sessionID string, update SessionUpdate) {
+		prevHandler(sessionID, update)
+		if sessionID != "" && sessionID != sessResp.SessionID {
+			return
+		}
+		switch update.SessionUpdate {
+		case "agent_message_chunk":
+			if update.Content != nil && update.Content.Text != "" {
+				mu.Lock()
+				text.WriteString(update.Content.Text)
+				mu.Unlock()
+				if opts.OnDelta != nil {
+					opts.OnDelta(update.Content.Text)
+				}
+			}
+		case "agent_thought_chunk":
+			if update.Content != nil && update.Content.Text != "" {
+				mu.Lock()
+				thought.WriteString(update.Content.Text)
+				mu.Unlock()
+				if opts.OnThought != nil {
+					opts.OnThought(update.Content.Text)
+				}
+			}
+		case "tool_call", "tool_call_update":
+			if opts.OnToolCall != nil {
+				opts.OnToolCall(update)
+			}
+		case "usage_update":
+			u := Usage{Used: update.Used, Size: update.Size}
+			if update.Usage != nil {
+				u = *update.Usage
+				if u.Used == 0 {
+					u.Used = update.Used
+				}
+				if u.Size == 0 {
+					u.Size = update.Size
+				}
+			}
+			mu.Lock()
+			usage = &u
+			mu.Unlock()
+			if opts.OnUsage != nil {
+				opts.OnUsage(u)
+			}
+		}
+	})
+	defer c.SetUpdateHandler(prevHandler)
+
+	dispatched := false
+	res, err := c.Prompt(ctx, sessResp.SessionID, opts.Prompt, func() error {
+		if opts.OnDispatch != nil {
+			if err := opts.OnDispatch(); err != nil {
+				return err
+			}
+		}
+		dispatched = true
+		return nil
+	})
+	outcome.InputNotSent = !dispatched
+	mu.Lock()
+	outcome.Text = text.String()
+	outcome.Thought = thought.String()
+	outcome.Usage = usage
+	mu.Unlock()
+	outcome.StopReason = res.StopReason
+	return outcome, err
+}
+
+// ConvertEvent translates an ACP SessionUpdate into a normalized agentkit.Event.
+func ConvertEvent(provider agentkit.Kind, sessionID string, u SessionUpdate) (agentkit.Event, bool) {
+	ev := agentkit.Event{SessionID: sessionID, Provider: provider}
+	switch u.SessionUpdate {
+	case "agent_message_chunk":
+		ev.Kind = agentkit.EvDelta
+		if u.Content != nil {
+			ev.Text = u.Content.Text
+		}
+		return ev, ev.Text != ""
+	case "agent_thought_chunk":
+		ev.Kind = agentkit.EvStatus
+		if u.Content != nil {
+			ev.Text = u.Content.Text
+		}
+		return ev, ev.Text != ""
+	case "tool_call":
+		ev.Kind = agentkit.EvToolUse
+		ev.Tool = u.Title
+		if ev.Tool == "" {
+			ev.Tool = u.Kind
+		}
+		ev.ToolInput = u.RawInput
+		ev.RequestID = u.ToolCallID
+		return ev, true
+	case "tool_call_update":
+		ev.Kind = agentkit.EvToolResult
+		ev.Tool = u.Title
+		ev.RequestID = u.ToolCallID
+		if len(u.RawOutput) > 0 {
+			ev.Payload = u.RawOutput
+		} else {
+			raw, _ := json.Marshal(map[string]any{"status": u.Status})
+			ev.Payload = raw
+		}
+		return ev, true
+	default:
+		return agentkit.Event{}, false
+	}
+}
+
+// ProbeModels launches an ACP agent briefly to perform initialize + session/new
+// and extract advertised models and reasoning efforts without sending a prompt.
+func ProbeModels(ctx context.Context, opts Options) (agentkit.ModelCatalog, error) {
+	client, err := Start(ctx, opts)
+	if err != nil {
+		return agentkit.ModelCatalog{}, err
+	}
+	defer client.Close()
+	if _, err := client.Initialize(ctx); err != nil {
+		return agentkit.ModelCatalog{}, err
+	}
+	sess, err := client.NewSession(ctx, opts.Cwd)
+	if err != nil {
+		return agentkit.ModelCatalog{}, err
+	}
+	models, current, _, efforts, currentEffort, _ := ExtractModels(sess.ConfigOptions, sess.Models)
+	if len(models) == 0 {
+		return agentkit.ModelCatalog{}, fmt.Errorf("%w: agent advertised no models", agentkit.ErrModelDiscoveryUnavailable)
+	}
+	out := make([]agentkit.Model, 0, len(models))
+	var effortOpts []agentkit.EffortOption
+	for _, e := range efforts {
+		effortOpts = append(effortOpts, agentkit.EffortOption{ID: e.Value, Description: e.Name})
+	}
+	for _, m := range models {
+		var supports *bool
+		if len(effortOpts) > 0 {
+			b := true
+			supports = &b
+		}
+		name := m.Name
+		if name == "" {
+			name = m.ModelID
+		}
+		out = append(out, agentkit.Model{
+			ID:               m.ModelID,
+			Name:             name,
+			Description:      m.Description,
+			Default:          m.ModelID == current,
+			SupportsEffort:   supports,
+			SupportedEfforts: effortOpts,
+			DefaultEffort:    currentEffort,
+		})
+	}
+	return agentkit.ModelCatalog{Models: out, Source: "acp"}, nil
+}

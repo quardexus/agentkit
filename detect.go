@@ -32,8 +32,10 @@ type Installation struct {
 	Detected     bool         `json:"detected"`
 	Headless     bool         `json:"headless"`
 	Capabilities Capabilities `json:"capabilities"`
-	DetectError  string       `json:"detect_error,omitempty"`
-	Note         string       `json:"note,omitempty"`
+	DetectError  string            `json:"detect_error,omitempty"`
+	Note         string            `json:"note,omitempty"`
+	Args         []string          `json:"args,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
 }
 
 // Detect resolves one catalog definition and performs a bounded version probe
@@ -43,6 +45,7 @@ func Detect(ctx context.Context, definition Definition) Installation {
 		ID: definition.ID, Kind: definition.Kind, DisplayName: definition.DisplayName,
 		Surface: definition.Surface, Protocol: definition.Protocol, Headless: definition.Headless,
 		Capabilities: definition.Capabilities, Note: definition.Note,
+		Args: append([]string(nil), definition.Args...), Env: cloneStringMap(definition.Env),
 	}
 	if definition.PreferFallbacks && detectFallback(&installation, definition.Fallbacks) {
 		installation.Version = probeVersion(ctx, definition.Kind, installation.Path, definition.VersionArgs)
@@ -135,4 +138,15 @@ func probeVersion(ctx context.Context, kind Kind, path string, args []string) st
 		return ""
 	}
 	return ParseVersion(string(output))
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }

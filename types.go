@@ -44,6 +44,7 @@ const (
 	ProtocolAgyPrint         Protocol = "agy-print"
 	ProtocolCursorPrint      Protocol = "cursor-print"
 	ProtocolGeminiJSONL      Protocol = "gemini-jsonl"
+	ProtocolACP              Protocol = "acp"
 )
 
 // Surface describes how an installed agent is controlled.
@@ -108,6 +109,8 @@ type AgentInfo struct {
 	Capabilities Capabilities `json:"capabilities"`
 	DetectError  string       `json:"detect_error,omitempty"`
 	Note         string       `json:"note,omitempty"`
+	Args         []string     `json:"args,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
 }
 
 // SpawnOpts is provider-independent session configuration.

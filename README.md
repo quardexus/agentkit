@@ -24,12 +24,13 @@ Key design guarantees:
 - **Fail-closed argv construction**: session IDs must be canonical lowercase UUIDs; session pickers (`--continue`, `--last`, `--fork-session`, `--ephemeral`, etc.) are rejected to prevent accidental cross-session or argv injection.
 - **Read-only discovery and catalogs**: listing sessions never spawns inference, never mutates native stores, never opens SQLite databases, and never follows symlinks outside the configured store.
 - **Structured diagnostics**: `ClassifySessionFailure` and `IsNonFatalDiagnostic` separate real session failures (`id_mismatch`, `not_found`, `in_use`) from non-fatal CLI configuration warnings (such as ignored Codex `config.toml` keys).
+- **ACP v1 client & official ACP Registry**: subpackages `github.com/quardexus/agentkit/acp` (JSON-RPC 2.0 stdio client, workspace-confined `fs/*`/`terminal/*` callbacks, permission enforcement, `acptest` mock agent & mock SSE LLM server) and `github.com/quardexus/agentkit/acpregistry` (embedded snapshot of `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`, `~/.jetbrains/acp.json` overrides, fast non-network detection deduplicated with native CLIs). Periodically refresh `acpregistry/registry.json` from the official registry URL.
 - **Typed Codex app-server client**: subpackage `github.com/quardexus/agentkit/codexapp` provides a JSON-RPC over JSONL client with turn control, compaction, token usage, config-warning parsing, and process-tree lifecycle management.
 
 ## Installation
 
 ```bash
-go get github.com/quardexus/agentkit@v0.1.15
+go get github.com/quardexus/agentkit@v0.1.17
 ```
 
 Requires **Go 1.25+**.

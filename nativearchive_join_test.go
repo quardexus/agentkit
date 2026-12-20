@@ -73,6 +73,56 @@ func TestNativeArchiveJoinProfilesAndAliases(t *testing.T) {
 	}
 }
 
+func TestNativeArchiveJoinDelegatesHistoryAndRecord(t *testing.T) {
+	claudeRoot := t.TempDir()
+	claudeFile := filepath.Join(claudeRoot, "projects", "proj", nativeFileTestID+".jsonl")
+	nativeFileWrite(t, claudeFile, []byte(
+		`{"type":"user","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","cwd":"`+filepath.ToSlash(claudeRoot)+`","sessionId":"`+nativeFileTestID+`","message":{"role":"user","content":"hello from claude"}}`+"\n",
+	))
+	claudeArchive, err := OpenNativeArchive(NativeArchiveOptions{Kind: KindClaude, Root: claudeRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexRoot := t.TempDir()
+	codexID := "22222222-2222-4222-8222-222222222222"
+	codexFile := filepath.Join(codexRoot, "sessions", "rollout-"+codexID+".jsonl")
+	nativeFileWrite(t, codexFile, []byte(
+		`{"type":"session_meta","timestamp":"2026-01-01T00:00:00Z","payload":{"id":"`+codexID+`","cwd":"`+filepath.ToSlash(codexRoot)+`"}}`+"\n"+
+			`{"type":"response_item","timestamp":"2026-01-01T00:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello from codex"}]}}`+"\n",
+	))
+	codexArchive, err := OpenNativeArchive(NativeArchiveOptions{Kind: KindCodex, Root: codexRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined, err := JoinNativeArchives([]NativeArchive{claudeArchive, codexArchive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := joined.ListSessions(context.Background(), NativeSessionListOptions{Limit: 10})
+	if err != nil || len(page.Sessions) != 2 {
+		t.Fatalf("list=%+v err=%v", page, err)
+	}
+	for _, d := range page.Sessions {
+		history, err := joined.ReadHistory(context.Background(), d.Ref, NativeHistoryOptions{Limit: 10})
+		if err != nil || len(history.Items) == 0 {
+			t.Fatalf("ReadHistory(%+v) = %+v, err=%v", d.Ref, history, err)
+		}
+		if len(history.Items[0].Blocks) > 0 && history.Items[0].Blocks[0].RawRef != "" {
+			rec, err := joined.ReadRecord(context.Background(), d.Ref, history.Items[0].Blocks[0].RawRef, 0, 1024)
+			if err != nil || rec.Text == "" {
+				t.Fatalf("ReadRecord(%+v) = %+v, err=%v", d.Ref, rec, err)
+			}
+		}
+	}
+	unknown := NativeSessionRef{Kind: KindClaude, ProfileID: "missing", ID: nativeFileTestID}
+	if _, err := joined.ReadHistory(context.Background(), unknown, NativeHistoryOptions{}); !errors.Is(err, ErrNativeSessionNotFound) {
+		t.Fatalf("unknown ReadHistory = %v", err)
+	}
+	if _, err := joined.ReadRecord(context.Background(), unknown, "ref", 0, 64); !errors.Is(err, ErrNativeSessionNotFound) {
+		t.Fatalf("unknown ReadRecord = %v", err)
+	}
+}
+
 func TestNativeArchiveJoinRejectsConflictingProfiles(t *testing.T) {
 	var archives []NativeArchive
 	for _, model := range []string{"model-a", "model-b"} {

@@ -1,3 +1,10 @@
+# AgentKit 0.1.17
+
+- Add `github.com/quardexus/agentkit/acp`: full Agent Client Protocol (ACP v1) JSON-RPC 2.0 over stdio client (`initialize`, `authenticate`, `logout`, `session/new`, `session/load`, `session/resume`, `session/list`, `session/prompt`, `session/cancel`, `session/set_mode`, `session/set_config_option`, `session/close`), workspace-confined `fs/*` and `terminal/*` callbacks gated by host permissions, `-32000` `ErrAuthRequired` classification, `OnDispatch`/`InputNotSent` proof, and `acptest` deterministic mock agent + mock OpenAI/Anthropic SSE server.
+- Add `github.com/quardexus/agentkit/acpregistry`: embedded official ACP Registry snapshot (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`, 46 agents), `~/.jetbrains/acp.json` loader, fast non-network host detection, and deduplication against canonical native CLI IDs (`claude`, `agy`, `codex`, `cursor`).
+- Add uniform `agentkit.Driver` contract (`driver.go`, `acp/driver.go`) and `ProtocolACP`.
+- Fix `JoinNativeArchives` (`nativearchive_join.go`) so `ReadHistory` and `ReadRecord` delegate to the resolved source archive instead of returning `ErrNotSupported`.
+
 # AgentKit 0.1.16
 
 - Rename the Windows private launcher desktop to `AgentKitHidden` and neutralize CLI diagnostic source descriptions for standalone SDK distribution.

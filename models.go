@@ -54,6 +54,12 @@ func SupportsModelDiscovery(kind Kind) bool {
 	return kind == KindCodex || kind == KindCodexGUI || kind == KindClaude || kind == KindAgyCLI
 }
 
+// SupportsInstallationModelDiscovery reports whether an installation can
+// advertise models either natively or through the ACP v1 protocol.
+func SupportsInstallationModelDiscovery(inst Installation) bool {
+	return SupportsModelDiscovery(inst.Kind) || inst.Protocol == ProtocolACP
+}
+
 // ListModels queries the installed CLI's native picker catalog without sending
 // a prompt or starting a model turn. The host supplies its own detected
 // installation, owns caching, and decides when to refresh. Empty catalogs and
