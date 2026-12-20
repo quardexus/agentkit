@@ -1,3 +1,8 @@
+# AgentKit 0.1.18
+
+- Remove discontinued **Gemini CLI** (`gemini` / `gemini-cli`) from `DefaultCatalog()` and the embedded ACP Registry snapshot (45 agents). Google migrated individual Gemini Code Assist users to Antigravity (`agy`).
+- Add `acpregistry.IsRetiredAgent` and filter discontinued agent IDs from both embedded registry definitions and custom `~/.jetbrains/acp.json` overrides.
+
 # AgentKit 0.1.17
 
 - Add `github.com/quardexus/agentkit/acp`: full Agent Client Protocol (ACP v1) JSON-RPC 2.0 over stdio client (`initialize`, `authenticate`, `logout`, `session/new`, `session/load`, `session/resume`, `session/list`, `session/prompt`, `session/cancel`, `session/set_mode`, `session/set_config_option`, `session/close`), workspace-confined `fs/*` and `terminal/*` callbacks gated by host permissions, `-32000` `ErrAuthRequired` classification, `OnDispatch`/`InputNotSent` proof, and `acptest` deterministic mock agent + mock OpenAI/Anthropic SSE server.

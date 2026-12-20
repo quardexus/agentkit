@@ -23,6 +23,18 @@ var nativeAliases = map[string]string{
 	"opencode-v2":     "opencode",
 }
 
+var retiredACPAgents = map[string]bool{
+	"gemini":     true,
+	"gemini-cli": true,
+}
+
+// IsRetiredAgent reports whether an ACP agent ID has been discontinued
+// upstream (e.g. Gemini CLI migrated to Antigravity) and must never be
+// exposed from embedded or custom ACP registries.
+func IsRetiredAgent(id string) bool {
+	return retiredACPAgents[strings.ToLower(strings.TrimSpace(id))]
+}
+
 // knownPackageBinaries maps npx/uvx registry IDs to locally installed CLI names
 // so detection stays instantaneous and never invokes npx or network installers.
 var knownPackageBinaries = map[string][]string{
@@ -37,7 +49,6 @@ var knownPackageBinaries = map[string][]string{
 	"dirac":              {"dirac-cli", "dirac"},
 	"factory-droid":      {"droid"},
 	"fast-agent":         {"fast-agent-acp", "fast-agent"},
-	"gemini":             {"gemini"},
 	"github-copilot-cli": {"copilot"},
 	"glm-acp-agent":      {"glm-acp-agent"},
 	"grok-build":         {"grok"},
@@ -92,6 +103,9 @@ func Definitions() []agentkit.Definition {
 		agents := append([]Agent(nil), reg.Agents...)
 		sort.Slice(agents, func(i, j int) bool { return agents[i].ID < agents[j].ID })
 		for _, a := range agents {
+			if IsRetiredAgent(a.ID) {
+				continue
+			}
 			if _, aliased := nativeAliases[a.ID]; aliased {
 				continue
 			}
@@ -105,7 +119,7 @@ func Definitions() []agentkit.Definition {
 
 	if customs, err := LoadCustomServers(DefaultConfigPath()); err == nil {
 		for _, s := range customs {
-			if seen[s.ID] {
+			if IsRetiredAgent(s.ID) || seen[s.ID] {
 				continue
 			}
 			defs = append(defs, agentkit.Definition{

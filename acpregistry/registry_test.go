@@ -28,12 +28,12 @@ func TestEmbeddedRegistryAndDeduplication(t *testing.T) {
 			t.Fatalf("expected SurfaceCLI for %s, got %s", d.ID, d.Surface)
 		}
 	}
-	for _, required := range []string{"claude", "agy", "codex", "cursor", "gemini", "opencode", "goose", "junie"} {
+	for _, required := range []string{"claude", "agy", "codex", "cursor", "opencode", "goose", "junie"} {
 		if seen[required] != 1 {
 			t.Fatalf("expected %q exactly once, got %d", required, seen[required])
 		}
 	}
-	for _, aliased := range []string{"claude-acp", "codex-acp", "antigravity-acp", "opencode-v2", "cursor-gui", "codex-gui", "antigravity"} {
+	for _, aliased := range []string{"claude-acp", "codex-acp", "antigravity-acp", "opencode-v2", "cursor-gui", "codex-gui", "antigravity", "gemini", "gemini-cli"} {
 		if seen[aliased] != 0 {
 			t.Fatalf("expected duplicate/retired %q excluded, got %d", aliased, seen[aliased])
 		}
@@ -43,7 +43,7 @@ func TestEmbeddedRegistryAndDeduplication(t *testing.T) {
 func TestCustomACPConfigOverride(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "acp.json")
-	content := `{"agent_servers":{"My Custom Agent":{"command":"my-custom-acp","args":["--stdio"],"env":{"FOO":"bar"}}}}`
+	content := `{"agent_servers":{"My Custom Agent":{"command":"my-custom-acp","args":["--stdio"],"env":{"FOO":"bar"}},"Gemini":{"command":"gemini","args":["--acp"]}}}`
 	if err := os.WriteFile(cfgPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +51,9 @@ func TestCustomACPConfigOverride(t *testing.T) {
 	defs := Definitions()
 	found := false
 	for _, d := range defs {
+		if d.ID == "gemini" || d.ID == "gemini-cli" {
+			t.Fatalf("retired agent %q must not load from acp.json", d.ID)
+		}
 		if d.ID == "my-custom-agent" {
 			found = true
 			if d.Protocol != agentkit.ProtocolACP || len(d.Args) != 1 || d.Args[0] != "--stdio" || d.Env["FOO"] != "bar" {

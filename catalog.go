@@ -201,16 +201,6 @@ func DefaultCatalog() Catalog {
 				{OS: "linux", Absolute: "/usr/local/bin/cursor"},
 			},
 		},
-		Definition{
-			ID: "gemini", Kind: KindGemini, DisplayName: "Gemini CLI", Surface: SurfaceCLI,
-			Protocol: ProtocolGeminiJSONL,
-			Binaries: []string{"gemini"}, VersionArgs: []string{"--version"}, Headless: true,
-			Capabilities: Capabilities{CanSpawn: true, CanInterrupt: true, CanResume: true},
-			Fallbacks: []PathCandidate{
-				{OS: "windows", BaseEnv: "APPDATA", Elements: []string{"npm", "gemini.cmd"}},
-				{BaseEnv: "HOME", Elements: []string{".local", "bin", executable("gemini")}},
-			},
-		},
 	)
 }
 

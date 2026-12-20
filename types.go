@@ -27,6 +27,7 @@ const (
 	KindCursorGUI   Kind = "cursor-gui"
 	KindAntigravity Kind = "antigravity"
 	KindAgyCLI      Kind = "agy"
+	// Deprecated: Gemini CLI was discontinued in favor of Antigravity (agy).
 	KindGemini      Kind = "gemini"
 	// KindAGY is kept for source compatibility with early adopters.
 	KindAGY = KindAgyCLI
@@ -43,6 +44,7 @@ const (
 	ProtocolChromiumCDP      Protocol = "chromium-cdp"
 	ProtocolAgyPrint         Protocol = "agy-print"
 	ProtocolCursorPrint      Protocol = "cursor-print"
+	// Deprecated: Gemini CLI was discontinued in favor of Antigravity (agy).
 	ProtocolGeminiJSONL      Protocol = "gemini-jsonl"
 	ProtocolACP              Protocol = "acp"
 )

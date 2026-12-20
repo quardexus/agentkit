@@ -17,7 +17,6 @@ import "github.com/quardexus/agentkit"
 | **Codex** (`codex`) | CLI + GUI / app-server | Yes (`codex-app-server`) | Yes (native `model/list`) | Yes (`exec resume <uuid>`) | Yes (`thread/compact/start`) | Yes (JSONL `archive`) |
 | **Antigravity** (`agy`) | CLI + GUI | Yes (`agy-models` + `/model`) | Yes (`--effort`) | Yes (`--conversation <uuid>`) | Yes (`/compact`) | Metadata catalog only |
 | **Cursor** (`cursor-agent`) | CLI + GUI | — | — | Yes (`--resume <uuid>`) | Yes (`/summarize`) | Metadata catalog only |
-| **Gemini CLI** (`gemini`) | CLI | — | — | — | — | — |
 
 Key design guarantees:
 
@@ -30,7 +29,7 @@ Key design guarantees:
 ## Installation
 
 ```bash
-go get github.com/quardexus/agentkit@v0.1.17
+go get github.com/quardexus/agentkit@v0.1.18
 ```
 
 Requires **Go 1.25+**.
