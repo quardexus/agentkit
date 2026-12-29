@@ -1,3 +1,8 @@
+# AgentKit 0.1.21
+
+- Fix the Codex app-server working directory test on macOS. A child can report the resolved path of the same temporary directory. The test now compares directory identities, with coverage for aliases, distinct paths and missing paths.
+- Update the ACP client version and installation example. Process launch behavior is unchanged.
+
 # AgentKit 0.1.20
 
 - ACP processes receive a minimal host environment. Use `Options.Env` for agent settings and `Policy.TerminalEnv` for terminal settings. File reads now handle large line limits safely.

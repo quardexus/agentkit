@@ -111,7 +111,7 @@ func Start(ctx context.Context, opts Options) (*Client, error) {
 		return nil, errors.New("acp command is required")
 	}
 	if opts.ClientInfo.Name == "" {
-		opts.ClientInfo = ClientInfo{Name: "agentkit", Version: "0.1.20"}
+		opts.ClientInfo = ClientInfo{Name: "agentkit", Version: "0.1.21"}
 	}
 	if opts.HandshakeTimeout <= 0 {
 		opts.HandshakeTimeout = DefaultHandshakeTimeout

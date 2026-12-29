@@ -272,6 +272,34 @@ func lifecycleClient(t *testing.T, mode string) (*Client, string) {
 	return client, cwd
 }
 
+// macOS may resolve a temporary path under /var to /private/var in a
+// child process. Check directory identity while still rejecting other paths.
+func sameWorkingDirectory(want, got string) bool {
+	expected, err := os.Stat(want)
+	if err != nil || !expected.IsDir() {
+		return false
+	}
+	actual, err := os.Stat(got)
+	return err == nil && os.SameFile(expected, actual)
+}
+
+func TestWorkingDirectoryIdentity(t *testing.T) {
+	dir := t.TempDir()
+	if !sameWorkingDirectory(dir, dir) || sameWorkingDirectory(dir, t.TempDir()) ||
+		sameWorkingDirectory(dir, filepath.Join(dir, "missing")) {
+		t.Fatal("working directory identity check failed")
+	}
+	t.Run("alias", func(t *testing.T) {
+		alias := filepath.Join(t.TempDir(), "alias")
+		if err := os.Symlink(dir, alias); err != nil {
+			t.Skipf("symlink creation unavailable: %v", err)
+		}
+		if !sameWorkingDirectory(alias, dir) {
+			t.Fatal("resolved directory does not match its symlink")
+		}
+	})
+}
+
 func TestStartOptionsAndTypedRPCRejection(t *testing.T) {
 	client, cwd := lifecycleClient(t, "clean")
 	var info struct {
@@ -281,7 +309,7 @@ func TestStartOptionsAndTypedRPCRejection(t *testing.T) {
 	if err := client.Request(context.Background(), "test/info", nil, &info); err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Clean(info.Cwd) != filepath.Clean(cwd) || !reflect.DeepEqual(info.Args, []string{"app-server", "--listen", "stdio://", "--disable", "shell_tool"}) {
+	if !sameWorkingDirectory(cwd, info.Cwd) || !reflect.DeepEqual(info.Args, []string{"app-server", "--listen", "stdio://", "--disable", "shell_tool"}) {
 		t.Fatalf("process options: %+v", info)
 	}
 	err := client.Request(context.Background(), "test/reject", nil, nil)

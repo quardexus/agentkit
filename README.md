@@ -29,7 +29,7 @@ Key design guarantees:
 ## Installation
 
 ```bash
-go get github.com/quardexus/agentkit@v0.1.18
+go get github.com/quardexus/agentkit@v0.1.21
 ```
 
 Requires **Go 1.25+**.
